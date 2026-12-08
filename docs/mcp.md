@@ -4,7 +4,7 @@ Production endpoint: https://onionlens.org/mcp
 
 Experiment endpoint: https://onionlens.org/demo/mcp
 
-Both URLs serve the exact same ten read-only Tor, HTTP diagnostic, and stateless developer tools over the Model Context Protocol (MCP). Use `/demo/mcp` when you are testing, benchmarking, or trying things out: the server automatically tags everything on `/demo/mcp` as a demonstration so your test runs stay out of our unsolicited research alerts. Use `/mcp` for normal day-to-day tool use. Neither endpoint exposes visitor logs or stores caller inputs. Full privacy details live at https://onionlens.org/methodology/.
+Both URLs serve the exact same eleven read-only Tor, HTTP diagnostic, RFC 9421, and stateless developer tools over the Model Context Protocol (MCP). Use `/demo/mcp` when you are testing, benchmarking, or trying things out: the server automatically tags everything on `/demo/mcp` as a demonstration so your test runs stay out of our unsolicited research alerts. Use `/mcp` for normal day-to-day tool use. Neither endpoint exposes visitor logs or stores caller inputs. Full privacy details live at https://onionlens.org/methodology/.
 
 Onion counterpart: http://pjzhmrhqlmjvhb5eeqmgnil7oztrbqkt45hay4zsvj5e6dblnfezopyd.onion/mcp
 A2A Agent Card: https://onionlens.org/.well-known/agent-card.json
@@ -22,8 +22,9 @@ Full agent reference: https://onionlens.org/llms-full.txt
 - `inspect_jwt_structure`: inspects compact JWT syntax, header fields, claim key names, and `iat`/`nbf`/`exp` timing without verifying signatures or storing payloads.
 - `validate_json_schema_lite`: validates a JSON value against a bounded subset of JSON Schema (`type`, `required`, `properties`, `additionalProperties`, bounds, `enum`, `items`).
 - `transport_diagnostics`: reports how the server observed the current connection (`clearnet` vs `onion`, Tor exit status, HTTP version, safe headers).
+- `verify_http_signature`: verifies an IETF RFC 9421 Ed25519 HTTP Message Signature over a canonical signature base and 32-byte public key locally with zero remote key fetching. (For live request-header verification, send `Signature`, `Signature-Input`, and `X-Public-Key-Ed25519` to `/api/v1/verify-http-sig` or `/demo/api/v1/verify-http-sig`.)
 
-All ten tools declare standard read-only MCP annotations (`readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false`).
+All eleven tools declare standard read-only MCP annotations (`readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false`).
 
 ## Connect a client
 
