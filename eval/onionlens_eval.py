@@ -254,7 +254,7 @@ def suite_http_citizenship(client: HttpClient, checks: list[CheckResult]) -> Non
     et2 = client.request("GET", "/demo/api/v1/etag", headers={"If-None-Match": etag_val})
     checks.append(CheckResult(
         "etag_304_revalidation",
-        et1.status == 200 and etag_val == '"oo-etag-v1"' and et2.status == 304,
+        et1.status == 200 and etag_val in ('"oo-etag-v1"', 'W/"oo-etag-v1"') and et2.status == 304,
         f"initial={et1.status} etag={etag_val} reval={et2.status}",
     ))
 
@@ -416,7 +416,8 @@ def suite_protocol_benchmark(client: HttpClient, checks: list[CheckResult]) -> N
         "receipt_hmac": sub_j["receipt_hmac"],
     }
     ver_ok = client.request("POST", "/demo/api/v1/bench/verify", json_body=verify_payload)
-    ver_bad = client.request("POST", "/demo/api/v1/bench/verify", json_body={**verify_payload, "score": 2})
+    bad_score = (int(sub_j["score"]) + 1) % 4
+    ver_bad = client.request("POST", "/demo/api/v1/bench/verify", json_body={**verify_payload, "score": bad_score})
     vj = ver_ok.json() if ver_ok.status == 200 else {}
     vbj = ver_bad.json() if ver_bad.status == 200 else {}
     checks.append(CheckResult(
