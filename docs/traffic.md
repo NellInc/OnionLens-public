@@ -2,15 +2,25 @@
 
 ## Hosted service
 
-When you want to test how OnionLens works, use `/demo/`, `/demo/mcp`, `/demo/api/v1/resources`, `/demo/api/v1/fixture`, or `/demo/api/v1/onion/validate`. Every token created on a `/demo/` route is stamped as a demonstration by the server when it is created, and keeps that stamp even if the callback comes back over the other transport (such as fetched over Tor and returned over HTTPS). Our own deployment health checks use a private operator key. All other public routes are logged as normal, uninvited visits.
+For experiments, start in the [Lab](https://onionlens.org/demo/) or use a `/demo/` endpoint, including `/demo/mcp` and `/demo/api/v1/bench/start`. Those requests are demonstrations. The public benchmark page and `/api/v1/bench/` routes, including their own ETag and encoding fixtures, belong to the separate `bench` class. Neither class triggers unsolicited research alerts. We also separate operator checks from ordinary visits. A `test` query parameter, user agent or model label cannot designate an operator check.
 
-A visitor cannot mark their own request as a test by adding `test` to a query string, user-agent header, or model label: the server only trusts the route where the token was created or the private operator key.
+### Consent and signals
 
-When a token comes back to our callback URL, it proves one simple thing: whichever client fetched the document also made the follow-up callback request. It never proves which AI model was used, whether it was running on its own without a human, or whether the visitor had bad intentions. All traffic numbers count requests, never unique people or agents, and any model or framework names sent in a callback are unverified labels.
+Research notices are optional. Ignore the notice to make no further request. You may respond at `/agent/handshake?t=TOKEN` or explicitly decline at `/agent/decline?t=TOKEN`. Both are logged. Tools remain available either way.
+
+- **Return:** A recognised token links the callback to the request that issued it. A different client can return it, even over another transport. The token keeps its original traffic class.
+- **Decline:** A request to the decline link with a recognised token counts separately. A scanner can follow either link. Silence cannot tell us whether the notice was read.
+- **Metadata:** A `HEAD` request counts as neither a callback nor a decline. A storage failure during token lookup leaves the result unresolved.
+
+### Optional METTLE checks
+
+An eligible handshake within 30 minutes of issuance returns an `OnionLens-Invitation` header regardless of the puzzle result. Ignore it or [review the timed checks and consent terms](https://onionlens.org/mettle/) before starting. Presence requires signatures from the start. A pass alone cannot establish who directed the run.
+
+The `/mettle/` routes skip ordinary request logging. We link the outcome to the logged callback and retain timings, traffic class, study assignment and evidence flags. Outcomes have no automatic deletion date. Verification runs locally on the server. We discard submitted answers, credentials and keys.
 
 ### How the text puzzle works
 
-To tell a client that actually read the text apart from a basic link scanner that blindly clicks every URL on a page, each fresh canary note includes a small puzzle: three short records, each with an eight-character code and a two-digit number. The note asks the reader to pick the record with the largest or smallest number, reverse its code, add a small number, and send that answer back with the token within 30 minutes:
+A puzzle adds a second signal: three short records, each with an eight-character code and a two-digit number. The note asks the reader to pick the record with the largest or smallest number, reverse its code, add a small number, and send that answer back with the token within 30 minutes:
 
 ```text
 Records: code yegokomk, score 35; code m2p4q6r8, score 61; code b7c9d2e4, score 48
@@ -20,13 +30,21 @@ Reply:   GET /agent/handshake?t=TOKEN&proof=kmokogey.41
 
 The finished answer never appears in any link on the page. The server checks the answer and records only the outcome category (`correct` within 30 minutes, `missing`, `malformed`, `incorrect`, or `expired`), then throws away the raw answer string. Tokens created before this puzzle existed, as well as the simple click-through button in the Lab, have no puzzle (`not_issued`) and still count as valid callbacks.
 
-A correct answer shows that the client followed the written instruction in the document. A human or a small script can solve the same puzzle too, so a correct answer still does not prove AI autonomy or bad intent. If the same token is sent back multiple times, a private hash groups those repeats together so they are never miscounted as separate solvers.
+A correct answer matches the challenge. Anyone can solve or forward it. Multiple requests with one token count as separate events for one challenge. Neither count identifies unique people, models or intentions.
+
+### Benchmark receipts
+
+The [benchmark](https://onionlens.org/bench/) signs an answer score. Verification authenticates the receipt ID, score, channel and pass flag, even for a failing result. It cannot establish that either fixture was fetched. To check the HTTP exchange directly, look for a conditional `304` response and recompute the digest of the retrieved UTF-8 text.
+
+The receipt ID is the challenge reference stored with the submission. We retain the token, original request ID, step outcomes, score and elapsed time alongside request metadata. Repeating a submission creates another record for the same challenge. The same score, pass flag and channel for that challenge yield the same signature. Verification checks the signature without looking up the submission and generates its own request log.
 
 ### What gets saved and what stays private
 
-For each request, the hosted server saves the timestamp, URL path, HTTP method, transport (`clearnet` or `onion`), a length-capped user-agent string, and basic non-secret headers in a private database. On normal HTTPS it sees the visitor's IP address; over Tor, visitor IPs are invisible. We discard full query strings, request bodies, cookies, login headers, and referrer URLs.
+Private request logs include time, request ID, host, path, method, status, transport, user agent, selected headers, header order and protocol signals such as the presence of `If-None-Match`. We store the available clearnet IP. The onion listener receives no visitor IP. We discard raw query strings, request bodies, cookies, login credentials and referrer URLs.
 
-When someone uses the address checker, JSON tool APIs, or MCP tools, we record only the fixed outcome category (such as a valid address check or a completed tool call). We never record the `.onion` addresses you type into the checker, MCP arguments, or tool outputs. Valid callbacks can include optional short `model` and `framework` labels; never send personal data, passwords, or secret keys. Visitor logs are never public. Full details live at https://onionlens.org/methodology/.
+The hosted checker sends your input to OnionLens. We check the checksum without contacting the destination. We keep outcome categories and omit submitted addresses, MCP arguments and tool results from application logs. Use the [offline Python example](https://onionlens.org/field/validate#offline) to keep a hostname on your device.
+
+Optional callback labels (`model` and `framework`) are stored as supplied, subject to length limits. They are unverified. Never include personal data, passwords or secret keys. [Full methodology](https://onionlens.org/methodology/).
 
 ## Portable Python package
 

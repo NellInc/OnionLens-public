@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "onionlens"
-version = "0.1.4"
+version = "0.1.5"
 description = "OnionLens local, privacy-minimised opt-in WSGI behavioral canary sensor"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = "MIT"
 authors = [{name = "OnionLens contributors"}]
 dependencies = []
 

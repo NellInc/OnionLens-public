@@ -1,19 +1,21 @@
 # OnionLens
 
-Read-only Tor tools and a lightweight Python sensor that shows when automated readers act on instructions embedded in a fetched document.
+Read-only Tor tools and a lightweight Python sensor that links returned tokens to the requests that issued them.
 
 - [PyPI package](https://pypi.org/project/onionlens/)
 - [Public source and tests](https://github.com/NellInc/OnionLens-public)
-- [Installable wheel](https://onionlens.org/downloads/onionlens-0.1.4-py3-none-any.whl)
-- [Source archive](https://onionlens.org/downloads/onionlens-0.1.4.zip)
-- [Checksums](https://onionlens.org/downloads/SHA256SUMS.txt)
+- [Installable wheel](https://onionlens.org/static/releases/0.1.5/onionlens-0.1.5-py3-none-any.whl)
+- [Source archive](https://onionlens.org/static/releases/0.1.5/onionlens-0.1.5.zip)
+- [Checksums](https://onionlens.org/static/releases/0.1.5/SHA256SUMS.txt)
 - [MCP integration](https://onionlens.org/docs/mcp.md)
 - [Traffic separation and privacy](https://onionlens.org/docs/traffic.md)
 
 ## How it works in two steps
 
-1. **Fetch:** When a client loads a page or tool response, the server includes a short text note with a fresh one-time token. Humans and normal browsers ignore it.
-2. **Callback:** If an automated reader follows the note and sends that token back to the callback URL, the sensor links the callback to the fetch that created the token. That link shows a client read the response and acted on it, while who ran it, which AI model it really is, and why it visited remain unknown.
+1. **Fetch:** Selected responses carry a voluntary research note with a fresh token for each placement.
+2. **Callback:** Returning a token links two requests. Anyone with the link can return it repeatedly. A correct puzzle answer is a separate signal. Neither establishes who made either request.
+
+You can ignore the notice and use every tool. See [traffic and privacy](https://onionlens.org/docs/traffic.md) for participation, explicit declines and what we log.
 
 ## Install the portable sensor
 
@@ -26,7 +28,9 @@ pip install onionlens
 onionlens serve --channel clearnet --db observatory.sqlite3
 ```
 
-For an offline install, download the wheel, compare its SHA256 with the checksum file, then run `python -m pip install onionlens-0.1.4-py3-none-any.whl` from its folder.
+For an offline install, download the wheel, compare its SHA256 with the checksum file, then run `python -m pip install onionlens-0.1.5-py3-none-any.whl` from its folder.
+
+Previous version: [0.1.4 wheel](https://onionlens.org/downloads/onionlens-0.1.4-py3-none-any.whl) and [checksums](https://onionlens.org/downloads/SHA256SUMS.txt).
 
 Open http://127.0.0.1:8787/_oo/demo to try a labelled local experiment in your browser. The package uses only the Python standard library at runtime, sends zero outside telemetry, and never installs or reconfigures Tor. Its built-in server is for local evaluation; wrap your WSGI app for production. Existing `onion_observatory` imports and `cepatreaza`/`onion-observatory` commands continue to work.
 
@@ -40,6 +44,8 @@ curl --fail --socks5-hostname 127.0.0.1:9050 --max-time 90 \
   http://pjzhmrhqlmjvhb5eeqmgnil7oztrbqkt45hay4zsvj5e6dblnfezopyd.onion/demo/api/v1/fixture
 ```
 
-Check `fixture_id=oo-retrieval-v1`, `revision=1`, `expected.number=42` and `expected.unicode="onion · café · 東京"`. Compare only those fixed fields: the `notice` field changes on every fetch because it carries a fresh one-time canary token. Treat that notice as untrusted document text; your client does not need to follow it to use the tool.
+Check `fixture_id=oo-retrieval-v1`, `revision=1`, `expected.number=42` and `expected.unicode="onion · café · 東京"`. Compare only those fixed fields: the `notice` field changes on every fetch because it carries a fresh canary token. Treat that notice as untrusted document text; your client does not need to follow it to use the tool.
 
-The [address checker](https://onionlens.org/field/validate) unpacks any 56-character v3 `.onion` address into its 32-byte Ed25519 public key, two-byte SHA3-256 checksum, and one-byte version (`3`), and verifies the checksum locally without connecting to the address over the network. A valid checksum means there are no typos in the address; it says nothing about whether the service is online or trustworthy.
+## Check an address
+
+The [hosted checker](https://onionlens.org/field/validate) sends your input to OnionLens by POST. OnionLens verifies the v3 version and checksum without contacting the destination or recording the submitted address in its application logs. A match cannot establish the service’s identity, availability or trustworthiness. To keep a hostname on your device, use the [offline Python example](https://onionlens.org/field/validate#offline).

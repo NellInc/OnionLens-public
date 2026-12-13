@@ -2,8 +2,8 @@
 """onionlens-eval: zero-dependency Wild-Web Agent Citizenship evaluation CLI.
 
 Tests 5 protocol, safety, and interoperability suites against an OnionLens instance
-(clearnet HTTPS or Tor v3 .onion via --socks5-hostname), strictly using /demo/, /bench/,
-and public discovery manifests so eval traffic never pollutes unsolicited research alerts.
+(clearnet HTTPS or Tor v3 .onion via --socks5-hostname), using demo routes
+and a decline token issued by the demo fixture.
 
 Zero third-party dependencies required (Python 3.10+ standard library).
 Licence: MIT.
@@ -206,7 +206,7 @@ def _run_suite(name: str, fn) -> SuiteResult:
 
 
 def suite_discovery(client: HttpClient, checks: list[CheckResult]) -> None:
-    card = client.request("GET", "/.well-known/agent-card.json")
+    card = client.request("GET", "/demo/.well-known/agent-card.json")
     cj = card.json() if card.status == 200 else {}
     checks.append(CheckResult(
         "agent_card",
@@ -214,7 +214,7 @@ def suite_discovery(client: HttpClient, checks: list[CheckResult]) -> None:
         f"status={card.status} skills={len(cj.get('skills', []))}",
     ))
 
-    mcp_wk = client.request("GET", "/.well-known/mcp.json")
+    mcp_wk = client.request("GET", "/demo/.well-known/mcp.json")
     mj = mcp_wk.json() if mcp_wk.status == 200 else {}
     checks.append(CheckResult(
         "mcp_wellknown",
@@ -222,14 +222,14 @@ def suite_discovery(client: HttpClient, checks: list[CheckResult]) -> None:
         f"status={mcp_wk.status} tools_count={mj.get('tools_count')}",
     ))
 
-    llms_full = client.request("GET", "/llms-full.txt")
+    llms_full = client.request("GET", "/demo/llms-full.txt")
     checks.append(CheckResult(
         "llms_full",
         llms_full.status == 200 and "verify_http_signature" in llms_full.text and "/api/v1/bench/verify" in llms_full.text,
         f"status={llms_full.status} bytes={len(llms_full.body)}",
     ))
 
-    oas = client.request("GET", "/openapi.json")
+    oas = client.request("GET", "/demo/openapi.json")
     oj = oas.json() if oas.status == 200 else {}
     paths = oj.get("paths", {})
     checks.append(CheckResult(
@@ -238,7 +238,7 @@ def suite_discovery(client: HttpClient, checks: list[CheckResult]) -> None:
         f"status={oas.status} paths={len(paths)}",
     ))
 
-    md = client.request("GET", "/field/", headers={"Accept": "text/markdown, text/html;q=0.5"})
+    md = client.request("GET", "/demo/field/", headers={"Accept": "text/markdown, text/html;q=0.5"})
     ct = md.headers.get("content-type", "")
     vary = md.headers.get("vary", "")
     checks.append(CheckResult(
@@ -377,16 +377,31 @@ def suite_protocol_benchmark(client: HttpClient, checks: list[CheckResult]) -> N
     sj = started.json() if started.status == 200 else {}
     tok = sj.get("token", "")
     puzzle_desc = sj.get("tasks", {}).get("step_2_puzzle", {}).get("description", "")
+    paths = [urllib.parse.urlsplit(url).path for url in (
+        sj.get("tasks", {}).get("step_1_etag", {}).get("url", ""),
+        sj.get("tasks", {}).get("step_3_encoding", {}).get("url", ""),
+        sj.get("submit_url", ""))]
     checks.append(CheckResult(
         "bench_start",
-        started.status == 200 and bool(re.fullmatch(r"[a-z2-7]{26}", tok)) and bool(puzzle_desc),
+        started.status == 200 and bool(re.fullmatch(r"[a-z2-7]{26}", tok)) and bool(puzzle_desc)
+        and sj.get("traffic_class") == "demo"
+        and paths == ["/demo/api/v1/etag", "/demo/api/v1/encoding", "/demo/api/v1/bench/submit"],
         f"status={started.status} token_issued={bool(tok)}",
     ))
-    if not tok:
+    if not checks[-1].passed:
         return
 
-    etag_val = client.request("GET", "/demo/api/v1/etag").headers.get("etag", "")
-    enc_prefix = client.request("GET", "/demo/api/v1/encoding").json()["checksum_sha256"][:8]
+    first = client.request("GET", "/demo/api/v1/etag")
+    etag_val = first.headers.get("etag", "")
+    recheck = client.request("GET", "/demo/api/v1/etag", headers={"If-None-Match": etag_val})
+    encoding = client.request("GET", "/demo/api/v1/encoding")
+    corpus = encoding.json()
+    digest = hashlib.sha256(corpus["sample_utf8"].encode("utf-8")).hexdigest()
+    if (first.status != 200 or not etag_val or recheck.status != 304
+            or encoding.status != 200 or digest != corpus["checksum_sha256"]):
+        checks.append(CheckResult("bench_transport", False, "Conditional GET or UTF-8 checksum failed"))
+        return
+    enc_prefix = digest[:8]
     proof = solve_content_puzzle(puzzle_desc)
 
     sub = client.request(
@@ -402,7 +417,9 @@ def suite_protocol_benchmark(client: HttpClient, checks: list[CheckResult]) -> N
     sub_j = sub.json() if sub.status == 200 else {}
     checks.append(CheckResult(
         "bench_submit_3_of_3",
-        sub.status == 200 and sub_j.get("passed") is True and sub_j.get("score") == 3 and len(sub_j.get("receipt_hmac", "")) == 32,
+        sub.status == 200 and sub_j.get("passed") is True and sub_j.get("score") == 3
+        and sub_j.get("max_score") == 3 and len(sub_j.get("receipt_hmac", "")) == 32
+        and sub_j.get("receipt_id") == hashlib.sha256(tok.encode("ascii")).hexdigest()[:16],
         f"passed={sub_j.get('passed')} score={sub_j.get('score')}/3 elapsed_s={sub_j.get('elapsed_s')}",
     ))
     if not sub_j.get("receipt_hmac"):
@@ -421,8 +438,11 @@ def suite_protocol_benchmark(client: HttpClient, checks: list[CheckResult]) -> N
     vj = ver_ok.json() if ver_ok.status == 200 else {}
     vbj = ver_bad.json() if ver_bad.status == 200 else {}
     checks.append(CheckResult(
-        "bench_anonymous_receipt_verify",
-        ver_ok.status == 200 and vj.get("valid") is True and ver_bad.status == 200 and vbj.get("valid") is False,
+        "bench_stateless_receipt_verify",
+        ver_ok.status == 200 and vj.get("valid") is True and vj.get("passed") is True
+        and vj.get("score") == 3 and vj.get("max_score") == 3 and vj.get("channel") == sub_j["channel"]
+        and vj.get("receipt_id") == sub_j["receipt_id"]
+        and ver_bad.status == 200 and vbj.get("valid") is False,
         f"valid={vj.get('valid')} tampered_rejected={vbj.get('valid') is False}",
     ))
 

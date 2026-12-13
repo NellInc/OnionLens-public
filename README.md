@@ -39,6 +39,18 @@ Choose a database file location outside your web root; `:memory:` is not support
 
 The channel is fixed operator configuration, never inferred from hosts, addresses or headers. To compare onion and clearnet traffic, run separate listeners with different fixed channels. They may share a database. Put your own authentication or access policy outside the sensor if these endpoints must be restricted.
 
+## Optional event retention (0.1.5)
+
+By default all event rows survive requests and restarts. Each limit is independently disabled unless set. **Limits apply to the entire database, including both listeners.** Back up first and agree on one policy across writers. Preview a 30-day, 100,000-event policy with this read-only command:
+
+```sh
+onionlens retention-preview --db observatory.sqlite3 --event-ttl 2592000 --max-events 100000
+```
+
+`would_delete` counts eligible rows once at the time of the preview. It excludes future writes. To enable deletion, pass those options to `onionlens serve`, or set `event_ttl=2592000, max_events=100000` on `Sensor`. Use positive integer seconds and counts. Omit either option or use `None` in Python to leave that limit off.
+
+On each configured write, the same transaction removes events strictly older than the age limit and then keeps at most the newest N remaining events by insertion ID. No cleanup runs while idle. Token expiry is independent, so a valid callback can outlive its probe event.
+
 ## Optional Tor exposure
 
 Install and configure Tor yourself using its official documentation and your platform's supported package. An example `torrc` mapping for the loopback reference listener is:
@@ -52,26 +64,14 @@ Use a Tor-owned private directory appropriate to your installation, then run the
 
 ## Validate and retrieve the owned fixture
 
-The optional examples below use OnionLens's own controlled fixture. They require no changes to the sensor. The address check runs locally with Python's standard library and performs no lookup:
+In 0.1.5, check a hostname or HTTP(S) URL on your own device with no network or database access. For sensitive inputs, run the first command, paste one line and press Enter, or redirect standard input from a protected file. The terminal may display what you type. A positional address can appear in shell history and process listings.
 
 ```sh
-python3 - <<'PYTHON'
-import base64
-import hashlib
-import hmac
-import re
-
-hostname = "pjzhmrhqlmjvhb5eeqmgnil7oztrbqkt45hay4zsvj5e6dblnfezopyd.onion"
-if not re.fullmatch(r"[a-z2-7]{56}\.onion", hostname):
-    raise SystemExit("Invalid v3 hostname format")
-data = base64.b32decode(hostname[:-6].upper())
-key, checksum, version = data[:32], data[32:34], data[34:]
-expected = hashlib.sha3_256(b".onion checksum" + key + version).digest()[:2]
-if version != b"\x03" or not hmac.compare_digest(checksum, expected):
-    raise SystemExit("Invalid version or checksum")
-print("Valid v3 format and checksum; reachability and trust are untested")
-PYTHON
+onionlens validate
+onionlens validate pjzhmrhqlmjvhb5eeqmgnil7oztrbqkt45hay4zsvj5e6dblnfezopyd.onion
 ```
+
+The command accepts up to 512 characters. It checks v3 format, version and checksum, prints no address and exits 0 for a valid result or 1 for an invalid result. It cannot establish availability or trust. The following optional retrieval example makes network requests to OnionLens's controlled fixture.
 
 With your separately installed Tor client running on its configured SOCKS port (9050 here), pass the hostname to Tor for resolution:
 
@@ -91,7 +91,7 @@ The public OnionLens service has a separate research deployment and its own data
 
 ## Data and privacy boundaries
 
-Each request records time, fixed channel, event kind, traffic class, method (16 characters), path (1024 characters), user agent (512 characters), and optional hashed origin-token correlation and callback delay. Paths and user agents are decoded as UTF-8, with undecodable bytes kept as `\xNN` escapes. Control characters are replaced. SQLite stores issued token hashes and issue times so callback validation survives restarts. `HEAD` requests to probe endpoints send no body and persist no token. Tokens expire for validation after 24 hours; expired token hashes are pruned when new probes are issued, while event rows stay under operator retention control. Valid callbacks can repeat and counts are request counts, not unique actors. Delay measures probe issuance to callback receipt, including delivery and network latency; it is not a verified reading or reasoning duration.
+Each request records time, fixed channel, event kind, traffic class, method (16 characters), path (1024 characters), user agent (512 characters), and optional hashed origin-token correlation and callback delay. Paths and user agents are decoded as UTF-8, with undecodable bytes kept as `\xNN` escapes. Control characters are replaced. SQLite stores issued token hashes and issue times so callback validation survives restarts. `HEAD` requests to probe endpoints send no body and persist no token. A callback HEAD records only a request, retaining the class of a valid token without recording correlation or delay. Tokens expire for validation after 24 hours; expired token hashes are pruned when new probes are issued, while event rows stay under operator retention control. Valid callbacks can repeat and counts are request counts, not unique actors. Delay measures probe issuance to callback receipt, including delivery and network latency; it is not a verified reading or reasoning duration.
 
 The sensor does not read or store request bodies, IP addresses, cookies, authorization headers, referrers, raw query strings, or task descriptions. It parses only the callback token query parameter and never stores the raw token. Paths and user agents are untrusted text and may themselves contain personal or sensitive information. Do not put secrets in them. There is no semantic extraction of task content. An app that embeds task descriptions or secrets in paths or user agents needs additional operator-side minimisation before this wrapper.
 

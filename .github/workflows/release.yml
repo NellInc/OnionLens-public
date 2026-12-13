@@ -20,11 +20,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
-          gh release download v0.1.4 --repo NellInc/OnionLens-public --dir dist \
-            --pattern 'onionlens-0.1.4-py3-none-any.whl' --pattern 'onionlens-0.1.4.tar.gz'
+          gh release download v0.1.5 --repo NellInc/OnionLens-public --dir dist \
+            --pattern 'onionlens-0.1.5-py3-none-any.whl' --pattern 'onionlens-0.1.5.tar.gz'
           printf '%s\n' \
-            '7f323e0be7c3e13a2f58d68c7d12cfcf285617597a8c5952fb493830f2a0920f  dist/onionlens-0.1.4-py3-none-any.whl' \
-            '84bebb4fcd683e0899527868945f28083df39c89dfbe22813842b34cdc872afb  dist/onionlens-0.1.4.tar.gz' | sha256sum --check --strict
+            '0bd8bfd921917042bae77e096f923e4245b24924785f5985013c4d5a6e1c2e9e  dist/onionlens-0.1.5-py3-none-any.whl' \
+            '3fdbbb05661015bcc885a6161fa5524031029fa6c07c29f51b2ad21169c29603  dist/onionlens-0.1.5.tar.gz' | sha256sum --check --strict
       - name: Publish with short-lived PyPI credentials
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:

@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "org.onionlens/tor-tools",
-  "title": "OnionLens Tor Tools",
-  "description": "Tor address validation and retrieval fixtures, with disclosed research logging.",
-  "version": "0.1.4",
+  "title": "OnionLens Tor & Agent Utilities",
+  "description": "Eleven read-only Tor v3, HTTP, RFC 9421, and developer tools over HTTPS/Tor with disclosed logging.",
+  "version": "0.1.6",
   "websiteUrl": "https://onionlens.org/docs/#mcp",
   "repository": {
     "url": "https://github.com/NellInc/OnionLens-public",
