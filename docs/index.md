@@ -1,12 +1,14 @@
 # OnionLens
 
+By Nell Watson and the OnionLens contributors.
+
 Read-only Tor tools and a lightweight Python sensor that links returned tokens to the requests that issued them.
 
 - [PyPI package](https://pypi.org/project/onionlens/)
 - [Public source and tests](https://github.com/NellInc/OnionLens-public)
-- [Installable wheel](https://onionlens.org/static/releases/0.1.5/onionlens-0.1.5-py3-none-any.whl)
-- [Source archive](https://onionlens.org/static/releases/0.1.5/onionlens-0.1.5.zip)
-- [Checksums](https://onionlens.org/static/releases/0.1.5/SHA256SUMS.txt)
+- [Installable wheel](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.6/onionlens-0.1.6-py3-none-any.whl)
+- [Source archive](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.6/onionlens-0.1.6.zip)
+- [Checksums](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.6/SHA256SUMS.txt)
 - [MCP integration](https://onionlens.org/docs/mcp.md)
 - [Traffic separation and privacy](https://onionlens.org/docs/traffic.md)
 
@@ -25,14 +27,41 @@ Requires Python 3.10 or newer. Install [OnionLens from PyPI](https://pypi.org/pr
 python3 -m venv .venv
 . .venv/bin/activate
 pip install onionlens
-onionlens serve --channel clearnet --db observatory.sqlite3
+onionlens serve --channel clearnet --port 8787 --db observatory.sqlite3
 ```
 
-For an offline install, download the wheel, compare its SHA256 with the checksum file, then run `python -m pip install onionlens-0.1.5-py3-none-any.whl` from its folder.
+For an offline install, download the wheel, compare its SHA256 with the checksum file, then run `python -m pip install onionlens-0.1.6-py3-none-any.whl` from its folder.
 
-Previous version: [0.1.4 wheel](https://onionlens.org/downloads/onionlens-0.1.4-py3-none-any.whl) and [checksums](https://onionlens.org/downloads/SHA256SUMS.txt).
+Earlier releases include the [0.1.5 wheel](https://onionlens.org/static/releases/0.1.5/onionlens-0.1.5-py3-none-any.whl) ([0.1.5 checksums](https://onionlens.org/static/releases/0.1.5/SHA256SUMS.txt)) and the [0.1.4 wheel](https://onionlens.org/downloads/onionlens-0.1.4-py3-none-any.whl) ([0.1.4 checksums](https://onionlens.org/downloads/SHA256SUMS.txt)).
 
 Open http://127.0.0.1:8787/_oo/demo to try a labelled local experiment in your browser. The package uses only the Python standard library at runtime, sends zero outside telemetry, and never installs or reconfigures Tor. Its built-in server is for local evaluation; wrap your WSGI app for production. Existing `onion_observatory` imports and `cepatreaza`/`onion-observatory` commands continue to work.
+
+### Back up the local sensor
+
+Run these commands in a separate terminal from the database folder. Choose a fresh output filename each time.
+
+```sh
+onionlens --version
+onionlens backup --db observatory.sqlite3 --output snapshot.sqlite3
+onionlens summary --db snapshot.sqlite3
+```
+
+The snapshot includes committed events still in SQLite’s write-ahead log. Keep it private. Check the counts and [rehearse a restore](https://github.com/NellInc/OnionLens-public#backup-and-restore) before setting retention limits.
+
+### Optional second listener for Tor
+
+For local testing alone, use port 8787. Each listener records the channel configured at startup. To compare transports with a fresh test database, open a separate terminal in the same folder.
+
+```sh
+. .venv/bin/activate
+onionlens serve --channel onion --port 8788 --db observatory.sqlite3
+```
+
+In your onion service configuration, use `HiddenServicePort 80 127.0.0.1:8788`. Reserve that listener for Tor. Visit `/_oo/demo` once via the local listener on 8787 and once via your onion address. Check for one demo row per channel.
+
+```sh
+sqlite3 -readonly observatory.sqlite3 "SELECT channel, count(*) FROM oo_events WHERE traffic_class='demo' GROUP BY channel"
+```
 
 ## Test retrieval over both transports
 

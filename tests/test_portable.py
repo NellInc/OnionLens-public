@@ -3,12 +3,13 @@ from io import StringIO
 import json
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from onion_observatory import Sensor
+from onion_observatory import Sensor, __version__
 from onion_observatory.cli import demo_app, main, summary
 
 
@@ -30,6 +31,15 @@ class PortableTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:
             return conn.execute("SELECT channel, kind, traffic_class, origin_token, read_to_act_seconds "
                                 "FROM oo_events ORDER BY id").fetchall()
+
+    def test_version_and_help_are_local(self):
+        for option, expected in (("--version", f"OnionLens {__version__}"), ("--help", "Nell Watson")):
+            output = StringIO()
+            with patch("sqlite3.connect", side_effect=AssertionError), redirect_stdout(output), self.assertRaises(SystemExit) as exc:
+                main([option])
+            self.assertEqual(exc.exception.code, 0)
+            self.assertIn(expected, output.getvalue())
+            self.assertFalse(self.db.exists())
 
     def test_default_upgrade_repeats_and_head_across_restarts(self):
         with patch("time.time", return_value=1):
@@ -81,6 +91,58 @@ class PortableTests(unittest.TestCase):
             main(["retention-preview", "--db", str(self.db), "--max-events", "1"])
         self.assertEqual(exc.exception.code, 1)
         self.assertFalse(self.db.exists())
+
+    def test_backup_restores_recent_wal_events_and_tokens(self):
+        sensor = Sensor(demo_app, self.db, channel="onion")
+        self.addCleanup(sensor.close)
+        body = b"".join(sensor(dict(PATH_INFO="/_oo/demo", REQUEST_METHOD="GET"),
+                               lambda status, headers: None))
+        self.assertGreater(Path(f"{self.db}-wal").stat().st_size, 0)
+        snapshot = self.db.with_name("snapshot")
+        with redirect_stdout(StringIO()):
+            main(["backup", "--db", str(self.db), "--output", str(snapshot)])
+        self.assertEqual(snapshot.stat().st_mode & 0o077, 0)
+        with tempfile.TemporaryDirectory() as scratch:
+            self.db = Path(scratch) / "restored"
+            shutil.copyfile(snapshot, self.db)
+            self.request("/_oo/callback", query=re.search(rb"t=[\w-]{43}", body)[0].decode())
+            self.assertEqual(summary(self.db)["valid_callbacks"]["demo"], 1)
+            self.assertEqual(summary(self.db)["events"]["demo"], 2)
+        self.assertEqual(summary(snapshot)["events"]["demo"], 1)
+
+    def test_backup_failures_preserve_existing_files(self):
+        from onion_observatory import cli
+        self.request("/before")
+        snapshot = self.db.with_name("previous")
+        snapshot.write_bytes(b"previous snapshot")
+        wrong = self.db.with_name("other")
+        with closing(sqlite3.connect(wrong)) as conn:
+            conn.execute("CREATE TABLE other (id INTEGER)")
+        missing = self.db.with_name("missing")
+        alias = self.db.with_name("alias")
+        alias.symlink_to(self.db)
+        hard = self.db.with_name("hard")
+        hard.hardlink_to(self.db)
+        fresh = self.db.with_name("fresh")
+        before = {p: p.read_bytes() for p in (snapshot, self.db, wrong)}
+
+        def refuses(source, target):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                main(["backup", "--db", str(source), "--output", str(target)])
+            self.assertEqual(error.exception.code, 1)
+            self.assertFalse(missing.exists())
+            self.assertFalse(fresh.exists())
+            for path, data in before.items():
+                self.assertEqual(path.read_bytes(), data)
+
+        for source, target in ((missing, snapshot), (missing, fresh), (wrong, fresh),
+                               (self.db, self.db), (self.db, snapshot), (self.db, alias),
+                               (self.db, hard)):
+            refuses(source, target)
+        with patch("sqlite3.connect", side_effect=sqlite3.OperationalError("unreadable")):
+            refuses(self.db, fresh)
+        with patch.object(cli, "_check_sensor", side_effect=[None, ValueError("bad copy")]):
+            refuses(self.db, fresh)
 
     def test_validate_locally_without_echo(self):
         host = "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion"

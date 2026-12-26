@@ -1,17 +1,20 @@
 """Opt-in local WSGI canary sensor. No network clients or background workers."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import hashlib
 import os
 import secrets
 import sqlite3
+import threading
 import time
+import weakref
 from urllib.parse import parse_qs, quote
 
-__version__ = "0.1.5"
+__version__ = "0.1.6"
 TOKEN_TTL = 24 * 60 * 60
 DEFAULT_EVENT_TTL = None
 DEFAULT_MAX_EVENTS = None
+_MAX_IDLE = 8
 
 
 def _bounded(value, limit):
@@ -45,6 +48,33 @@ def _retention_filter(now, event_ttl, max_events):
     return " OR ".join(clauses) or "0", params
 
 
+def _close_idle(idle):
+    with suppress(IndexError):
+        while True:
+            idle.pop().close()
+
+
+_sensors = weakref.WeakSet()
+_creating = threading.Lock()
+
+
+def _close_sensors():
+    for sensor in list(_sensors):
+        sensor.close()
+
+
+def _renew_lock():
+    # Another thread may have held the lock at the fork. That thread does not exist in the child.
+    global _creating
+    _creating = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    # fork() copies SQLite's own record of its locks, but not the locks. With a connection open at that
+    # moment the child would write unprotected, and could lose rows when another process closes the database.
+    os.register_at_fork(before=_close_sensors, after_in_child=_renew_lock)
+
+
 class Sensor:
     """Wrap an operator-owned WSGI app; reserve /_oo/probe, /_oo/demo and /_oo/callback.
 
@@ -62,8 +92,10 @@ class Sensor:
         self.app, self.db, self.channel = app, os.fspath(db), channel
         self.event_ttl = event_ttl
         self.max_events = max_events
+        self._idle = []  # Open connections that no request is using.
+        self._finalizer = weakref.finalize(self, _close_idle, self._idle)
         if self.db in {"", ":memory:"}:
-            # Each request opens its own connection, so the database must be a file.
+            # Concurrent requests use separate connections, so the database must be a file.
             raise ValueError("db must be a filesystem path")
         # Exclusive creation establishes private permissions without changing an
         # existing operator-owned file. SQLite's journal inherits its mode.
@@ -71,12 +103,10 @@ class Sensor:
         if os.path.islink(target) and not os.path.exists(target):
             # O_EXCL refuses a dangling symlink; create its target privately instead.
             target = os.path.realpath(target)
-        try:
-            fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            os.close(fd)
+        # Closing a file releases every lock that this process holds on it, so a sensor
+        # in another thread must not use the new file before it is closed here.
+        with _creating, suppress(FileExistsError):
+            os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         with self._connect() as conn:
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS oo_tokens (
@@ -90,17 +120,60 @@ class Sensor:
                     path TEXT NOT NULL, user_agent TEXT NOT NULL,
                     origin_token TEXT, read_to_act_seconds REAL);
                 CREATE INDEX IF NOT EXISTS oo_events_kind_class ON oo_events(kind, traffic_class);
+                CREATE TABLE IF NOT EXISTS oo_meta (
+                    key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+                CREATE TRIGGER IF NOT EXISTS oo_events_ai AFTER INSERT ON oo_events
+                BEGIN
+                    UPDATE oo_meta SET value = value + 1 WHERE key = 'event_count';
+                END;
+                CREATE TRIGGER IF NOT EXISTS oo_events_ad AFTER DELETE ON oo_events
+                BEGIN
+                    UPDATE oo_meta SET value = value - 1 WHERE key = 'event_count';
+                END;
             """)
+            if conn.execute("SELECT 1 FROM oo_meta WHERE key = 'event_count'").fetchone() is None:
+                # One statement, so another worker cannot add an event between the count and the insert.
+                conn.execute("INSERT OR IGNORE INTO oo_meta (key, value) "
+                             "SELECT 'event_count', COUNT(*) FROM oo_events")
             if self.event_ttl is not None:
                 conn.execute("CREATE INDEX IF NOT EXISTS oo_events_observed_at ON oo_events(observed_at)")
+        # A preforking server builds the sensor in a parent that never serves: leave it nothing open.
+        self.close()
+        _sensors.add(self)
+
+    def _open(self):
+        # One request at a time uses a connection, though not always from the same thread.
+        conn = sqlite3.connect(self.db, timeout=10, check_same_thread=False)
+        try:
+            # SQLite refuses the switch while the database is busy. It works in either mode, and any
+            # later connection tries again. Only WAL is safe from power cuts with fewer syncs.
+            with suppress(sqlite3.OperationalError):
+                if conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal":
+                    conn.execute("PRAGMA synchronous=NORMAL")
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
+    def close(self):
+        """Close idle connections. A later request opens a new one."""
+        _close_idle(self._idle)
 
     @contextmanager
     def _connect(self):
-        conn = sqlite3.connect(self.db, timeout=10)
+        try:
+            conn = self._idle.pop()
+        except IndexError:
+            conn = self._open()
         try:
             with conn:
                 yield conn
-        finally:
+        except BaseException:
+            conn.close()
+            raise
+        if len(self._idle) < _MAX_IDLE:
+            self._idle.append(conn)
+        else:
             conn.close()
 
     def __call__(self, environ, start_response):
@@ -159,9 +232,18 @@ class Sensor:
                           _bounded(method, 16),
                           _wsgi_text(path, 1024),
                           _wsgi_text(environ.get("HTTP_USER_AGENT", ""), 512), origin, delay))
-            if self.event_ttl is not None or self.max_events is not None:
-                where, params = _retention_filter(now, self.event_ttl, self.max_events)
-                conn.execute("DELETE FROM oo_events WHERE " + where, params)
+            if self.event_ttl is not None:
+                conn.execute("DELETE FROM oo_events WHERE observed_at < ?", (now - self.event_ttl,))
+            if self.max_events is not None:
+                row = conn.execute("SELECT value FROM oo_meta WHERE key = 'event_count'").fetchone()
+                count = row[0] if row is not None else 0
+                excess = count - self.max_events
+                if excess > 0:
+                    conn.execute(
+                        "DELETE FROM oo_events WHERE id IN "
+                        "(SELECT id FROM oo_events ORDER BY id ASC LIMIT ?)",
+                        (excess,),
+                    )
         if body is None:
             # Return the original iterable untouched: no buffering, injection,
             # decoding, header changes or loss of its close() method.

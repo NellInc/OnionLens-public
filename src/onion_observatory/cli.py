@@ -5,15 +5,17 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import sqlite3
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-from . import Sensor, _retention_filter
+from . import Sensor, __version__, _retention_filter
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -52,23 +54,100 @@ def valid_onion(value):
     return version == b"\x03" and hmac.compare_digest(checksum, expected)
 
 
-def _read_only(db):
-    # Read-only mode avoids silently creating an empty database on a typo.
-    uri = Path(db).resolve().as_uri() + "?mode=ro"
-    return closing(sqlite3.connect(uri, uri=True))
+def _read(db, query):
+    # Always read through SQLite. Closing the file directly would release every lock that a sensor
+    # in this process holds on it.
+    path = Path(db).resolve()
+    logs = [Path(f"{path}{suffix}") for suffix in ("-wal", "-journal")]
+
+    def run(query, options=""):
+        # Read-only mode avoids silently creating an empty database on a typo.
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro{options}", uri=True)) as conn:
+            conn.execute("BEGIN")  # One snapshot, so that successive counts agree.
+            return query(conn)
+
+    def state():
+        info = path.stat()
+        return any(log.exists() for log in logs), info.st_size, info.st_mtime_ns
+
+    def uses_wal():
+        try:
+            run(lambda conn: conn.execute("SELECT 1 FROM sqlite_master").fetchone(), "&nolock=1")
+        except sqlite3.OperationalError:
+            return True  # SQLite refuses to open a WAL database without locks.
+        except sqlite3.Error:
+            pass
+        return False
+
+    # SQLite adds -wal and -shm files even to read a stopped WAL database, which a read-only folder
+    # refuses. So tell it that nothing is changing, and keep the answer only if that stayed true.
+    for _ in range(3):
+        before = state()
+        if before[0] or not uses_wal():
+            break
+        try:
+            result = run(query, "&immutable=1")
+        except sqlite3.Error:
+            if state() == before:
+                raise
+        else:
+            if state() == before:
+                return result
+    return run(query)
+
+
+def _check_sensor(conn):
+    # Both the released schema and the candidate have these two tables.
+    required = {
+        "oo_events": "id observed_at channel kind traffic_class method path user_agent origin_token read_to_act_seconds",
+        "oo_tokens": "token_hash issued_at traffic_class",
+    }
+    for table, columns in required.items():
+        exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,))
+        actual = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+        if not exists.fetchone() or actual != columns.split():
+            raise ValueError("Unexpected sensor schema")
+
+
+def _backup(db, destination):
+    source = Path(db).resolve(strict=True)
+    target = Path(destination)
+    target = target.parent.resolve(strict=True) / target.name
+    if not source.is_file() or os.path.lexists(target):
+        raise ValueError("Expected an existing source and a new destination")
+    for suffix in ("-wal", "-shm", "-journal"):
+        if target == Path(f"{source}{suffix}") or os.path.lexists(f"{target}{suffix}"):
+            raise ValueError("Conflicting SQLite sidecar")
+
+    # Stage privately on the destination filesystem. link() publishes exclusively,
+    # even if another backup claimed that name during the copy.
+    with tempfile.TemporaryDirectory(dir=target.parent) as scratch:
+        staged = Path(scratch) / "snapshot"
+        staged.touch(mode=0o600, exist_ok=False)
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as reader, \
+                closing(sqlite3.connect(staged)) as writer:
+            reader.execute("BEGIN")
+            _check_sensor(reader)
+            reader.backup(writer)
+        with closing(sqlite3.connect(staged.as_uri() + "?mode=ro", uri=True)) as copy:
+            _check_sensor(copy)
+            if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise ValueError("Snapshot failed integrity check")
+        os.link(staged, target)
 
 
 def summary(db):
-    with _read_only(db) as conn:
+    def query(conn):
         classes = dict(conn.execute("SELECT traffic_class, COUNT(*) FROM oo_events "
                                     "GROUP BY traffic_class"))
         callbacks = dict(conn.execute("SELECT traffic_class, COUNT(*) FROM oo_events "
                                      "WHERE kind = 'callback' GROUP BY traffic_class"))
         invalid = conn.execute("SELECT COUNT(*) FROM oo_events "
                                "WHERE kind = 'callback_invalid'").fetchone()[0]
-    return {"events": {c: classes.get(c, 0) for c in ("unsolicited", "demo")},
-            "valid_callbacks": {c: callbacks.get(c, 0) for c in ("unsolicited", "demo")},
-            "invalid_callbacks": invalid}
+        return {"events": {c: classes.get(c, 0) for c in ("unsolicited", "demo")},
+                "valid_callbacks": {c: callbacks.get(c, 0) for c in ("unsolicited", "demo")},
+                "invalid_callbacks": invalid}
+    return _read(db, query)
 
 
 def port(value):
@@ -86,7 +165,11 @@ def positive(value):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Local opt-in WSGI canary sensor")
+    parser = argparse.ArgumentParser(
+        description="OnionLens records WSGI probes and callbacks in a local SQLite database.",
+        epilog="By Nell Watson and the OnionLens contributors. Guide at https://onionlens.org/docs/#install",
+    )
+    parser.add_argument("--version", action="version", version=f"OnionLens {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="run loopback reference demo server")
     serve.add_argument("--db", default="observatory.sqlite3")
@@ -95,6 +178,9 @@ def main(argv=None):
     serve.add_argument("--port", type=port, default=8787)
     report = commands.add_parser("summary", help="print only aggregate local counts")
     report.add_argument("--db", required=True)
+    backup = commands.add_parser("backup", help="verify and save a new private sensor snapshot")
+    backup.add_argument("--db", required=True)
+    backup.add_argument("--output", required=True, help="new file in an existing private directory")
     validate = commands.add_parser("validate", help="check a v3 address locally, without network access")
     validate.add_argument("address", nargs="?", default="-", help="hostname or URL (default: read stdin)")
     preview = commands.add_parser("retention-preview", help="count rows eligible for deletion, read only")
@@ -105,6 +191,13 @@ def main(argv=None):
         command.add_argument("--max-events", type=positive, metavar="N",
                               help="retain only the last N events across all channels (default: unlimited)")
     args = parser.parse_args(argv)
+    if args.command == "backup":
+        try:
+            _backup(args.db, args.output)
+        except (OSError, RuntimeError, sqlite3.Error, ValueError):
+            parser.exit(1, "Backup failed. Check the sensor database, permissions and unused output path.\n")
+        print("Verified sensor snapshot saved.")
+        return
     if args.command == "validate":
         value = args.address
         if value == "-":
@@ -119,9 +212,8 @@ def main(argv=None):
                 result = summary(args.db)
             else:
                 where, params = _retention_filter(time.time(), args.event_ttl, args.max_events)
-                with _read_only(args.db) as conn:
-                    count = conn.execute("SELECT COUNT(*) FROM oo_events WHERE " + where, params)
-                    result = {"would_delete": count.fetchone()[0]}
+                result = {"would_delete": _read(args.db, lambda conn: conn.execute(
+                    "SELECT COUNT(*) FROM oo_events WHERE " + where, params).fetchone()[0])}
             print(json.dumps(result, indent=2))
         except (OSError, RuntimeError, sqlite3.Error):
             parser.exit(1, "Cannot read an initialized sensor database.\n")

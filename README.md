@@ -1,10 +1,14 @@
+<img src="https://raw.githubusercontent.com/NellInc/OnionLens-public/v0.1.6/assets/onionlens.png" width="72" height="72" alt="">
+
 # OnionLens
 
-A Python 3.10+ standard-library WSGI sensor for an application you own or are authorized to instrument. It stores observations locally in SQLite. There are no remote calls, downloads, hidden telemetry, background services or automatic Tor installation. The runtime has no third-party dependencies.
+**Portable WSGI sensor** · By Nell Watson and the OnionLens contributors
 
-Since version 0.1.2 the distribution name is `onionlens`. The Python import remains `onion_observatory`. The `onionlens`, `cepatreaza` and `onion-observatory` commands invoke the same sensor. Existing integrations can keep their imports and command names.
+Does a client follow an instruction it reads? OnionLens issues a token on a dedicated probe route and records when the client returns it. Use it on a Python service you own or have permission to instrument. A callback links two requests. It cannot identify who sent them or why.
 
-[PyPI](https://pypi.org/project/onionlens/) · [Website](https://onionlens.org) · [Source repository](https://github.com/NellInc/OnionLens-public)
+The sensor runs locally on Python 3.10 or newer. It stores observations in SQLite, leaves application pages unchanged and has no third-party runtime dependencies. It sends no telemetry. The [hosted MCP tools](https://onionlens.org/docs/#mcp) run separately.
+
+[Installation guide](https://onionlens.org/docs/#install) · [PyPI](https://pypi.org/project/onionlens/) · [Source and tests](https://github.com/NellInc/OnionLens-public) · [Releases](https://github.com/NellInc/OnionLens-public/releases)
 
 ## Install and run
 
@@ -15,7 +19,9 @@ pip install onionlens
 onionlens serve --channel clearnet --db observatory.sqlite3
 ```
 
-For a local source checkout, use `python -m pip install .` instead.
+For a local source checkout, use `python -m pip install .`. Run `onionlens --version` to check the installed version.
+
+The distribution name has been `onionlens` since 0.1.2. The Python import remains `onion_observatory`. The `onionlens`, `cepatreaza` and `onion-observatory` commands invoke the same sensor.
 
 The reference server binds `127.0.0.1:8787` by default. Open `http://127.0.0.1:8787/_oo/demo` for a labelled demonstration. The response contains a benign instruction to request a same-origin callback path. Following that path records a demo callback. `/_oo/probe` issues an unsolicited-class probe instead. No application HTML is modified or injected.
 
@@ -35,7 +41,7 @@ application = Sensor(original_application, "sensor.sqlite3",
                      channel="clearnet")
 ```
 
-Choose a database file location outside your web root; `:memory:` is not supported. Create its parent directory first and restrict its permissions. The sensor reserves exactly `/_oo/probe`, `/_oo/demo`, and `/_oo/callback`, relative to the application's mount point (`SCRIPT_NAME`). The advertised callback path includes that mount point. Keep these paths outside your application's route space. All other response iterables and headers pass through unchanged, including encoded and streaming responses. Use a suitable production WSGI server for an exposed service. The Python reference server is for local demonstration, not hardened production hosting.
+Choose a database file location outside your web root; `:memory:` is not supported. Create its parent directory first and restrict its permissions. The sensor reserves exactly `/_oo/probe`, `/_oo/demo`, and `/_oo/callback`, relative to the application's mount point (`SCRIPT_NAME`). The advertised callback path includes that mount point. Keep these paths outside your application's route space. All other response iterables and headers pass through unchanged, including encoded and streaming responses. Use a suitable production WSGI server for an exposed service. The Python reference server is for local demonstration, not hardened production hosting. Preforking servers work. If your own code forks a process that is already serving, fork while no other thread is handling a request, because SQLite's locks do not survive a fork. For several workers or threads, prefer a Python whose `sqlite3.sqlite_version` is 3.51.3 or later, or 3.50.7, or 3.44.6. Other versions have a [rare SQLite bug](https://www.sqlite.org/wal.html#walresetbug) that can damage a database when two connections write at the same instant.
 
 The channel is fixed operator configuration, never inferred from hosts, addresses or headers. To compare onion and clearnet traffic, run separate listeners with different fixed channels. They may share a database. Put your own authentication or access policy outside the sensor if these endpoints must be restricted.
 
@@ -51,6 +57,25 @@ onionlens retention-preview --db observatory.sqlite3 --event-ttl 2592000 --max-e
 
 On each configured write, the same transaction removes events strictly older than the age limit and then keeps at most the newest N remaining events by insertion ID. No cleanup runs while idle. Token expiry is independent, so a valid callback can outlive its probe event.
 
+## Backup and restore
+
+Recent events can still be in `observatory.sqlite3-wal`. Copying the main file alone can miss them. A power cut can lose recent rows. Before enabling retention, run this command in a separate process with an existing private backup directory on a local filesystem supporting hard links.
+
+```sh
+snapshot="backups/observatory-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
+onionlens backup --db observatory.sqlite3 --output "$snapshot"
+```
+
+The command opens the source read-only, checks the sensor schema, copies a consistent SQLite snapshot including committed WAL data and checks the copy's schema and integrity. It creates a new private file and refuses existing destinations. On failure, stop before enabling retention. Check both paths, available space and permissions. Budget space for each complete snapshot plus the live database and its growing WAL. Agree a rotation policy with the operator before removing any snapshot. No automatic rotation runs.
+
+Rehearse recovery by copying the verified snapshot to a new filename in an empty private scratch directory. Run `onionlens summary --db` with that copy's path and compare the counts with the expected observations. Check a known recent event there. Keep the original snapshot untouched. For recovery, stop all writers and point the sensor at the verified copy in a fresh directory, away from any old SQLite sidecars.
+
+Three things can lose rows without an error while the sensor runs:
+
+- **Moving, renaming or replacing the database.** The sensor keeps writing to the file it first opened. Stop every process that uses the database first. If a `-wal` file is still there afterwards, it holds rows, so move it too and give it the matching name.
+- **Opening the file from your own code in the serving process**, for example to copy it or offer it as a download. Closing it drops SQLite's locks. Use the backup command above.
+- **Mounting the single file into a container.** Mount its folder, on a local disk.
+
 ## Optional Tor exposure
 
 Install and configure Tor yourself using its official documentation and your platform's supported package. An example `torrc` mapping for the loopback reference listener is:
@@ -64,7 +89,7 @@ Use a Tor-owned private directory appropriate to your installation, then run the
 
 ## Validate and retrieve the owned fixture
 
-In 0.1.5, check a hostname or HTTP(S) URL on your own device with no network or database access. For sensitive inputs, run the first command, paste one line and press Enter, or redirect standard input from a protected file. The terminal may display what you type. A positional address can appear in shell history and process listings.
+Check a hostname or HTTP(S) URL on your own device with no network or database access. For sensitive inputs, run the first command, paste one line and press Enter, or redirect standard input from a protected file. The terminal may display what you type. A positional address can appear in shell history and process listings.
 
 ```sh
 onionlens validate
@@ -95,7 +120,7 @@ Each request records time, fixed channel, event kind, traffic class, method (16 
 
 The sensor does not read or store request bodies, IP addresses, cookies, authorization headers, referrers, raw query strings, or task descriptions. It parses only the callback token query parameter and never stores the raw token. Paths and user agents are untrusted text and may themselves contain personal or sensitive information. Do not put secrets in them. There is no semantic extraction of task content. An app that embeds task descriptions or secrets in paths or user agents needs additional operator-side minimisation before this wrapper.
 
-The reference server disables its access logs. Your outer WSGI server, reverse proxy, Tor setup and wrapped application have independent logging policies, which you must review. Existing database file permissions are preserved; new database files are created mode `0600`. SQLite is not encrypted. Keep the database off public web roots, restrict access, encrypt its storage when needed, and set your own retention policy. Stop all writers before deleting the database to remove local history. There is no remote dashboard or remote deletion control. SQLite failures propagate to the serving stack; choose availability and error-log handling deliberately.
+The reference server disables its access logs. Your outer WSGI server, reverse proxy, Tor setup and wrapped application have independent logging policies, which you must review. Existing database file permissions are preserved; new database files are created mode `0600`, and SQLite gives the `-wal` and `-shm` files beside a database the same mode. SQLite is not encrypted. Keep the database off public web roots, restrict access, encrypt its storage when needed, and set your own retention policy. To remove local history, stop all writers, then delete the database with its `-wal` and `-shm` files. There is no remote dashboard or remote deletion control. SQLite failures propagate to the serving stack; choose availability and error-log handling deliberately.
 
 ## Research limits
 
