@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "onionlens"
-version = "0.1.6"
+version = "0.1.7"
 description = "OnionLens records opt-in probe requests and callbacks locally in SQLite for Python WSGI applications."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,6 +17,7 @@ dependencies = []
 Homepage = "https://onionlens.org"
 Documentation = "https://onionlens.org/docs/#install"
 Changelog = "https://github.com/NellInc/OnionLens-public/releases"
+Issues = "https://github.com/NellInc/OnionLens-public/issues"
 Repository = "https://github.com/NellInc/OnionLens-public"
 
 [project.scripts]

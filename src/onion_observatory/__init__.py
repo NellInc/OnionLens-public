@@ -10,7 +10,7 @@ import time
 import weakref
 from urllib.parse import parse_qs, quote
 
-__version__ = "0.1.6"
+__version__ = "0.1.7"
 TOKEN_TTL = 24 * 60 * 60
 DEFAULT_EVENT_TTL = None
 DEFAULT_MAX_EVENTS = None

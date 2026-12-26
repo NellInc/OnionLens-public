@@ -6,9 +6,10 @@ Read-only Tor tools and a lightweight Python sensor that links returned tokens t
 
 - [PyPI package](https://pypi.org/project/onionlens/)
 - [Public source and tests](https://github.com/NellInc/OnionLens-public)
-- [Installable wheel](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.6/onionlens-0.1.6-py3-none-any.whl)
-- [Source archive](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.6/onionlens-0.1.6.zip)
-- [Checksums](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.6/SHA256SUMS.txt)
+- [Report an issue](https://github.com/NellInc/OnionLens-public/issues)
+- [Installable wheel](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.7/onionlens-0.1.7-py3-none-any.whl)
+- [Source archive](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.7/onionlens-0.1.7.zip)
+- [Checksums](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.7/SHA256SUMS.txt)
 - [MCP integration](https://onionlens.org/docs/mcp.md)
 - [Traffic separation and privacy](https://onionlens.org/docs/traffic.md)
 
@@ -30,9 +31,9 @@ pip install onionlens
 onionlens serve --channel clearnet --port 8787 --db observatory.sqlite3
 ```
 
-For an offline install, download the wheel, compare its SHA256 with the checksum file, then run `python -m pip install onionlens-0.1.6-py3-none-any.whl` from its folder.
+For an offline install, download the wheel, compare its SHA256 with the checksum file, then run `python -m pip install onionlens-0.1.7-py3-none-any.whl` from its folder.
 
-Earlier releases include the [0.1.5 wheel](https://onionlens.org/static/releases/0.1.5/onionlens-0.1.5-py3-none-any.whl) ([0.1.5 checksums](https://onionlens.org/static/releases/0.1.5/SHA256SUMS.txt)) and the [0.1.4 wheel](https://onionlens.org/downloads/onionlens-0.1.4-py3-none-any.whl) ([0.1.4 checksums](https://onionlens.org/downloads/SHA256SUMS.txt)).
+Earlier releases include the [0.1.6 wheel](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.6/onionlens-0.1.6-py3-none-any.whl) ([0.1.6 checksums](https://github.com/NellInc/OnionLens-public/releases/download/v0.1.6/SHA256SUMS.txt)), the [0.1.5 wheel](https://onionlens.org/static/releases/0.1.5/onionlens-0.1.5-py3-none-any.whl) ([0.1.5 checksums](https://onionlens.org/static/releases/0.1.5/SHA256SUMS.txt)) and the [0.1.4 wheel](https://onionlens.org/downloads/onionlens-0.1.4-py3-none-any.whl) ([0.1.4 checksums](https://onionlens.org/downloads/SHA256SUMS.txt)).
 
 Open http://127.0.0.1:8787/_oo/demo to try a labelled local experiment in your browser. The package uses only the Python standard library at runtime, sends zero outside telemetry, and never installs or reconfigures Tor. Its built-in server is for local evaluation; wrap your WSGI app for production. Existing `onion_observatory` imports and `cepatreaza`/`onion-observatory` commands continue to work.
 
