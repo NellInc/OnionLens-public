@@ -2,9 +2,18 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "org.onionlens/tor-tools",
   "title": "OnionLens Tor & Agent Utilities",
-  "description": "Eleven read-only Tor v3, HTTP, RFC 9421, and developer tools over HTTPS/Tor with disclosed logging.",
-  "version": "0.1.6",
+  "description": "11 read-only tools for Tor v3 and HTTP. Logs request metadata.",
+  "version": "0.1.7-0.registry.2",
   "websiteUrl": "https://onionlens.org/docs/#mcp",
+  "icons": [
+    {
+      "src": "https://onionlens.org/static/apple-touch-icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "180x180"
+      ]
+    }
+  ],
   "repository": {
     "url": "https://github.com/NellInc/OnionLens-public",
     "source": "github"
